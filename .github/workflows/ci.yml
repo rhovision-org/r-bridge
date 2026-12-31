@@ -22,6 +22,7 @@ jobs:
       - run: cargo test --workspace
       - run: cargo check -p rbridge-wasm --target wasm32-unknown-unknown
       - run: python3 tools/build_contracts.py --check
+      - run: python3 tools/test_hyperlane_manifest.py
 
   evm:
     runs-on: ubuntu-latest
