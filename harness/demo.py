@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 DEVNET = ROOT / ".devnet"
@@ -98,6 +100,30 @@ def write_term(name: str, term: str) -> Path:
     return path
 
 
+@lru_cache(maxsize=1)
+def devnet_signing_args() -> tuple[str, ...]:
+    """Pin the independently observed genesis of this fixed local synthetic fixture."""
+    if NODE != "http://localhost:40403":
+        raise RuntimeError("automatic fixture pinning is restricted to the local devnet")
+    with urlopen(NODE + "/api/v1/status", timeout=5) as response:
+        status = json.load(response)
+    if status.get("devMode") is not True or status.get("shardId") != "/root":
+        raise RuntimeError("expected a synthetic /root devnet")
+    network_id = status.get("networkId")
+    if not isinstance(network_id, str) or not network_id:
+        raise RuntimeError("local fixture has no network identity")
+    with urlopen(NODE + "/api/blocks/0/0", timeout=5) as response:
+        blocks = json.load(response)
+    genesis = {block.get("blockHash") for block in blocks if block.get("blockNumber") == 0}
+    if len(genesis) != 1:
+        raise RuntimeError("local fixture genesis is not unique")
+    (genesis_hash,) = genesis
+    if not isinstance(genesis_hash, str) or len(genesis_hash) != 64:
+        raise RuntimeError("local fixture genesis hash is invalid")
+    int(genesis_hash, 16)
+    return ("--network-id", network_id, "--shard", "/root", "--genesis-hash", genesis_hash)
+
+
 def deploy(term: str, secret: str, name: str) -> dict:
     path = write_term(name, term)
     return cli(
@@ -110,6 +136,7 @@ def deploy(term: str, secret: str, name: str) -> dict:
         str(path),
         "--timeout-secs",
         "90",
+        *devnet_signing_args(),
     )
 
 

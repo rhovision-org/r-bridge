@@ -167,6 +167,19 @@ export default function Settings() {
           <label htmlFor="node">rholo node</label>
           <input id="node" value={config.node} onChange={(event) => set("node", event.target.value)} />
         </div>
+        <p className="muted">Use a reviewed Rholo chain identity for signed withdrawals. Do not copy an untrusted endpoint's advertised identity.</p>
+        <div className="row">
+          <label htmlFor="node-network">Rholo network ID</label>
+          <input id="node-network" value={config.nodeNetworkId} onChange={(event) => set("nodeNetworkId", event.target.value)} />
+        </div>
+        <div className="row">
+          <label htmlFor="node-shard">Rholo shard ID</label>
+          <input id="node-shard" value={config.nodeShardId} onChange={(event) => set("nodeShardId", event.target.value)} />
+        </div>
+        <div className="row">
+          <label htmlFor="node-genesis">Rholo genesis hash</label>
+          <input id="node-genesis" value={config.nodeGenesisHash} onChange={(event) => set("nodeGenesisHash", event.target.value)} />
+        </div>
         <div className="row">
           <label htmlFor="bridge">Bridge URI</label>
           <input

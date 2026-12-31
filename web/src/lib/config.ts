@@ -4,6 +4,10 @@
  */
 export interface AppConfig {
   node: string;
+  /** Reviewed Rholo identity; never inferred from an arbitrary endpoint. */
+  nodeNetworkId: string;
+  nodeShardId: string;
+  nodeGenesisHash: string;
   bridgeUri: string;
   vault: string;
   /** Devnet mock-USDT address from `.devnet/evm.json`; enables the ERC-20 lock. */
@@ -21,6 +25,9 @@ const KEY = "rbridge.config";
 
 export const DEFAULT_CONFIG: AppConfig = {
   node: import.meta.env.VITE_RBRIDGE_NODE ?? "http://localhost:40403",
+  nodeNetworkId: import.meta.env.VITE_RBRIDGE_NETWORK_ID ?? "",
+  nodeShardId: import.meta.env.VITE_RBRIDGE_SHARD_ID ?? "/root",
+  nodeGenesisHash: import.meta.env.VITE_RBRIDGE_GENESIS ?? "",
   bridgeUri: import.meta.env.VITE_RBRIDGE_URI ?? "",
   vault: import.meta.env.VITE_RBRIDGE_VAULT ?? "",
   usdtToken: import.meta.env.VITE_RBRIDGE_USDT ?? "",

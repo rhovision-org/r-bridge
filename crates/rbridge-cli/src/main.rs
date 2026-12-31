@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use rbridge_chain::{DeployOptions, DeployStatus, KeyPair, RholoNode};
+use rbridge_chain::{DeployStatus, KeyPair, PollPolicy, RholoNode};
 use rbridge_core::{
     from_hex, hyperlane, initial_registry, keccak256, to_hex, Amount, AssetRef, AttestationMessage,
     Chain, Direction,
@@ -108,6 +108,10 @@ enum Command {
         term_file: PathBuf,
         #[arg(long, default_value = "/root")]
         shard: String,
+        #[arg(long, env = "RBRIDGE_NETWORK_ID")]
+        network_id: String,
+        #[arg(long, env = "RBRIDGE_GENESIS")]
+        genesis_hash: String,
         #[arg(long, default_value_t = 8_000_000)]
         phlo_limit: i64,
         #[arg(long, default_value_t = 1)]
@@ -355,6 +359,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             key,
             term_file,
             shard,
+            network_id,
+            genesis_hash,
             phlo_limit,
             phlo_price,
             no_wait,
@@ -365,6 +371,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &key,
                 &term_file,
                 &shard,
+                &network_id,
+                &genesis_hash,
                 phlo_limit,
                 phlo_price,
                 no_wait,
@@ -554,22 +562,19 @@ async fn deploy(
     key_hex: &str,
     term_file: &PathBuf,
     shard: &str,
+    network_id: &str,
+    genesis_hash: &str,
     phlo_limit: i64,
     phlo_price: i64,
     no_wait: bool,
     timeout_secs: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let term = std::fs::read_to_string(term_file)?;
-    let node = RholoNode::new(node_url)?;
-    let height = node.latest_block_number().await?;
-    let data = DeployOptions::new(term)
-        .phlo(phlo_limit, phlo_price)
-        .shard_id(shard)
-        .valid_after_block_number(height)
-        .build()?;
+    let node = RholoNode::with_identity(node_url, network_id, shard, genesis_hash)?;
     let key = KeyPair::from_secret_hex(key_hex)?;
-    let signed = key.sign_deploy(data)?;
-    let deploy_id = node.deploy(&signed).await?;
+    let deploy_id = node
+        .submit_checked(&key, &term, phlo_limit, phlo_price)
+        .await?;
 
     if no_wait {
         println!(
@@ -584,12 +589,13 @@ async fn deploy(
 
     let started = Instant::now();
     loop {
-        match node.deploy_status(&deploy_id).await? {
+        let remaining = Duration::from_secs(timeout_secs).saturating_sub(started.elapsed());
+        let policy = PollPolicy::new(Duration::from_millis(250), remaining);
+        match node.deploy_status(&deploy_id, policy).await? {
             DeployStatus::ProcessedWithSuccess {
                 deploy_result,
                 block,
             } => {
-                let finalized = node.is_finalized(&block.block_hash).await.unwrap_or(false);
                 println!(
                     "{}",
                     serde_json::to_string(&json!({
@@ -597,7 +603,8 @@ async fn deploy(
                         "status": "processedWithSuccess",
                         "deploy_result": deploy_result,
                         "block": block_json(&block),
-                        "finalized": finalized,
+                        "finalized": true,
+                        "verified_inclusion": true,
                     }))?
                 );
                 return Ok(());

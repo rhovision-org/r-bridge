@@ -414,7 +414,9 @@ export default function Bridge() {
       const withdrawalId = `web-withdraw-${Date.now()}`;
       const call = burnCall(`${chain}.${asset?.id}`, amountRholo, "ethereum", recipient, withdrawalId);
       const term = bridgeDeployTerm(config.bridgeUri, call);
-      const client = new RholoClient(config.node);
+      const client = new RholoClient(
+        config.node, config.nodeNetworkId, config.nodeShardId, config.nodeGenesisHash,
+      );
       const deployId = await client.deploy(term, secret, 8_000_000n);
       setWithdrawal({ id: withdrawalId, state: "submitted", result: deployId });
       let processed = false;
@@ -423,8 +425,12 @@ export default function Bridge() {
           state: string;
           deploy_result?: unknown;
           deploy_error?: string;
+          verifiedFinalized?: boolean;
         };
         if (status.state !== "notProcessed") {
+          if (status.state === "processedWithSuccess" && status.verifiedFinalized !== true) {
+            throw new Error("The withdrawal has no verified finalized inclusion.");
+          }
           setWithdrawal({
             id: withdrawalId,
             state: status.state,
