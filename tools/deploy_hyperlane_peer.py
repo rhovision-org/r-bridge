@@ -219,12 +219,22 @@ def read_peer(address: str, plan: dict) -> dict:
             "assetKey": str(values[4]),
             "tokenForAssetKey": token,
         }
+    ism = base.as_address(value("ism()(address)"))
+    if base.code_at(rpc_url, ism) in ("0x", "0x0"):
+        raise base.VerifyError(f"no ISM code at {ism}")
+
+    def ism_value(signature: str) -> Any:
+        return base.cast_value(ism, signature, rpc_url=rpc_url)
+
     return {
         "mailbox": base.as_address(value("mailbox()(address)")),
         "localDomain": base.as_uint(value("localDomain()(uint32)")),
         "remoteDomain": base.as_uint(value("remoteDomain()(uint32)")),
         "remotePeer": str(value("remotePeer()(bytes32)")).lower(),
-        "ism": base.as_address(value("ism()(address)")),
+        "ism": ism,
+        "ismMailbox": base.as_address(ism_value("mailbox()(address)")),
+        "ismRelayer": base.as_address(ism_value("relayer()(address)")),
+        "ismModuleType": base.as_uint(ism_value("moduleType()(uint8)")),
         "owner": base.as_address(value("owner()(address)")),
         "paused": bool(value("paused()(bool)")),
         "assets": assets,
@@ -243,6 +253,10 @@ def compare(plan: dict, actual: dict) -> list[str]:
     check("remoteDomain", actual["remoteDomain"], plan["remoteDomain"])
     check("remotePeer", actual["remotePeer"], plan["remotePeer"].lower())
     check("owner", actual["owner"], plan["owner"].lower())
+    check("ism", actual["ism"], base.as_address(plan["ism"]))
+    check("ism.mailbox", actual["ismMailbox"], plan["mailbox"].lower())
+    check("ism.relayer", actual["ismRelayer"], plan["relayer"].lower())
+    check("ism.moduleType", actual["ismModuleType"], 6)
     check("paused", actual["paused"], False)
     for asset in plan["assets"]:
         got = actual["assets"].get(asset["token"])
@@ -310,6 +324,7 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         raise base.ConfigError(f"environment variable {plan['deployerKeyEnv']} is not set")
     preflight(plan)
     deployed = broadcast(plan, private_key, not args.no_verify)
+    plan["ism"] = deployed["RbridgeTrustedRelayerIsm"]["address"]
     actual = read_peer(deployed["HyperlanePeer"]["address"], plan)
     issues = compare(plan, actual)
     if issues:
@@ -339,6 +354,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
         "remoteDomain": data["remoteDomain"],
         "remotePeer": data["remotePeer"],
         "owner": data["owner"],
+        "relayer": base.as_address(data["relayer"]),
+        "ism": base.as_address(data["ism"]["address"]),
         "assets": data["assets"],
     }
     on_chain = base.rpc_chain_id(rpc_url)
