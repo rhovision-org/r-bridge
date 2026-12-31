@@ -1424,10 +1424,12 @@ dependencies = [
 name = "rbridge-chain"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "k256",
  "rbridge-core",
  "rcash-chain",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1498,7 +1500,7 @@ dependencies = [
 [[package]]
 name = "rcash-chain"
 version = "0.1.0"
-source = "git+https://github.com/rhovision-org/r-cash?rev=49b441dea4f5561992387ed670ab263fcd5dd164#49b441dea4f5561992387ed670ab263fcd5dd164"
+source = "git+https://github.com/rhovision-org/r-cash?rev=9ab393a2f2a6126855aed40026bec579814bb0c7#9ab393a2f2a6126855aed40026bec579814bb0c7"
 dependencies = [
  "async-trait",
  "bs58",
@@ -1522,7 +1524,7 @@ dependencies = [
 [[package]]
 name = "rcash-core"
 version = "0.1.0"
-source = "git+https://github.com/rhovision-org/r-cash?rev=49b441dea4f5561992387ed670ab263fcd5dd164#49b441dea4f5561992387ed670ab263fcd5dd164"
+source = "git+https://github.com/rhovision-org/r-cash?rev=9ab393a2f2a6126855aed40026bec579814bb0c7#9ab393a2f2a6126855aed40026bec579814bb0c7"
 dependencies = [
  "serde",
  "serde_json",

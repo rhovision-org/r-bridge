@@ -41,10 +41,10 @@ rbridge-chain = { path = "crates/rbridge-chain", default-features = false }
 rbridge-sdk = { path = "crates/rbridge-sdk", default-features = false }
 
 # The r-cash settlement rail supplies deploy encoding, secp256k1 signing,
-# REV addresses and the node HTTP client. Pinned exactly as r-gen and r-sure do.
-rcash-core = { git = "https://github.com/rhovision-org/r-cash", rev = "49b441dea4f5561992387ed670ab263fcd5dd164" }
-rcash-chain = { git = "https://github.com/rhovision-org/r-cash", rev = "49b441dea4f5561992387ed670ab263fcd5dd164", default-features = false }
-rcash-sdk = { git = "https://github.com/rhovision-org/r-cash", rev = "49b441dea4f5561992387ed670ab263fcd5dd164", default-features = false }
+# REV addresses and the node HTTP client with D-1 and verified inclusion.
+rcash-core = { git = "https://github.com/rhovision-org/r-cash", rev = "9ab393a2f2a6126855aed40026bec579814bb0c7" }
+rcash-chain = { git = "https://github.com/rhovision-org/r-cash", rev = "9ab393a2f2a6126855aed40026bec579814bb0c7", default-features = false }
+rcash-sdk = { git = "https://github.com/rhovision-org/r-cash", rev = "9ab393a2f2a6126855aed40026bec579814bb0c7", default-features = false }
 rchain-crypto = { git = "https://github.com/rhovision-org/rholo", rev = "841cb842876369deaa63e3b3e26c20d60e6c74c6", default-features = false }
 
 serde = { version = "1", features = ["derive"] }

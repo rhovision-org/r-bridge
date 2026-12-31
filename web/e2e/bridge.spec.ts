@@ -32,6 +32,9 @@ async function configure(
         "rbridge.config",
         JSON.stringify({
           node: "http://127.0.0.1:40403",
+          nodeNetworkId: "testnet",
+          nodeShardId: "/root",
+          nodeGenesisHash: "ab".repeat(32),
           bridgeUri: "",
           vault: config.vault,
           usdtToken: config.token,
@@ -176,14 +179,14 @@ async function routeRelayer(page: Page, depositState = "minted"): Promise<void> 
 }
 
 /**
- * A stubbed rholo node: enough of /api/v1/{nodes,status,deploy,deploy-status} for the
- * WASM signer to submit a deploy and see it processed. The deploy is recorded so the
- * test can check the signed term; nothing on rholo actually runs.
+ * A stubbed rholo node with independently selected genesis, deploy admission, block
+ * membership and finality. The signed term is recorded; nothing on rholo actually runs.
  */
 async function routeNode(
   page: Page,
-): Promise<Array<{ data?: { term?: string } }>> {
-  const deploys: Array<{ data?: { term?: string } }> = [];
+  reject = false,
+): Promise<Array<{ data?: { term?: string }; signature?: string }>> {
+  const deploys: Array<{ data?: { term?: string }; signature?: string }> = [];
   const headers = {
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "*",
@@ -203,7 +206,7 @@ async function routeNode(
         status: 200,
         headers,
         json: {
-          address: "",
+          address: "fixture",
           networkId: "testnet",
           shardId: "/root",
           minPhloPrice: 1,
@@ -213,8 +216,17 @@ async function routeNode(
         },
       });
     }
+    if (url.endsWith("/api/v1/shards")) {
+      return route.fulfill({
+        status: 200, headers,
+        json: {
+          primaryShard: "/root", shardCount: 1,
+          shards: [{ shardId: "/root", primary: true, genesisHash: "ab".repeat(32), latestBlockNumber: 1 }],
+        },
+      });
+    }
     if (url.endsWith("/api/v1/deploy") && request.method() === "POST") {
-      deploys.push(request.postDataJSON() as { data?: { term?: string } });
+      deploys.push(request.postDataJSON() as { data?: { term?: string }; signature?: string });
       return route.fulfill({ status: 200, headers, json: { message: "dispatch" } });
     }
     if (url.includes("/api/v1/deploy-status/")) {
@@ -224,10 +236,23 @@ async function routeNode(
         json: {
           ProcessedWithSuccess: {
             deployResult: [],
-            block: { blockHash: "00", blockNumber: 1 },
+            block: { blockHash: "00", blockNumber: 1, shardId: "/root", timestamp: 0 },
           },
         },
       });
+    }
+    if (url.includes("/api/v1/block/")) {
+      const sig = deploys[0]?.signature;
+      return route.fulfill({
+        status: 200, headers,
+        json: {
+          blockInfo: { blockHash: "00", blockNumber: 1, shardId: "/root", rejectedDeploys: reject ? [sig] : [] },
+          deploys: [{ sig, errored: false, systemDeployError: "" }],
+        },
+      });
+    }
+    if (url.includes("/api/is-finalized/")) {
+      return route.fulfill({ status: 200, headers, json: true });
     }
     return route.fulfill({ status: 404, headers, json: {} });
   });
@@ -285,6 +310,40 @@ test("burns in the browser and follows the withdrawal through the relayer", asyn
     '"0x2222222222222222222222222222222222222222"',
   );
   expect(deploys[0].data?.term).toContain('"web-withdraw-');
+});
+
+test("a processed but merge-rejected withdrawal never starts relay tracking", async ({ page }) => {
+  await configure(page, { bridgeUri: "rho:id:testbridge" });
+  const deploys = await routeNode(page, true);
+  await routeRelayer(page);
+  let withdrawalReads = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/v1/withdrawals/")) withdrawalReads += 1;
+  });
+  await page.goto("/#/bridge");
+  await page.getByLabel("Direction").selectOption("withdraw");
+  await page.getByLabel("Amount").fill("0.05");
+  await page.getByLabel("Native recipient").fill("0x2222222222222222222222222222222222222222");
+  await page.getByLabel("or dev secret").fill("a68a6e6cca30f81bd24a719f3145d20e8424bd7b396309b0708a16c7d8000b76");
+  await page.getByRole("button", { name: "Burn and unlock" }).click();
+  await expect(page.getByText(/rejectedDeploys/)).toBeVisible({ timeout: 20_000 });
+  expect(deploys).toHaveLength(1);
+  expect(withdrawalReads).toBe(0);
+  await expect(page.getByText(/processedWithSuccess/)).not.toBeVisible();
+});
+
+test("wrong reviewed genesis refuses the withdrawal before posting", async ({ page }) => {
+  await configure(page, { bridgeUri: "rho:id:testbridge", nodeGenesisHash: "cd".repeat(32) });
+  const deploys = await routeNode(page);
+  await routeRelayer(page);
+  await page.goto("/#/bridge");
+  await page.getByLabel("Direction").selectOption("withdraw");
+  await page.getByLabel("Amount").fill("0.05");
+  await page.getByLabel("Native recipient").fill("0x2222222222222222222222222222222222222222");
+  await page.getByLabel("or dev secret").fill("a68a6e6cca30f81bd24a719f3145d20e8424bd7b396309b0708a16c7d8000b76");
+  await page.getByRole("button", { name: "Burn and unlock" }).click();
+  await expect(page.getByText(/genesis mismatch/i)).toBeVisible({ timeout: 20_000 });
+  expect(deploys).toHaveLength(0);
 });
 
 test("shows relayer health and chains on Overview", async ({ page }) => {

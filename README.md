@@ -45,8 +45,8 @@ r-bridge uses what the user already has:
 - **Keplr** for Cosmos/Agoric accounts. Account connection exists; Zoe/IBC writes are
   not wired yet.
 - **r-bridge's own WASM keystore** only for the rholo account, because MetaMask cannot
-  sign the node's deploy preimage (BLAKE2b-256 protobuf, `shardId` field 11,
-  `{prehash:false}`). It is a Web3 v3 file (scrypt + AES-128-CTR) that opens in
+  sign the node's D-1 genesis-bound, length-framed deploy preimage. It is a Web3 v3
+  file (scrypt + AES-128-CTR) that opens in
   r-wallet; the browser decrypts it in WASM and keeps the key in memory for the
   operation.
 
@@ -181,13 +181,20 @@ npm --prefix web install
 npm --prefix web run dev
 ```
 
-In Settings, set the node, bridge URI (`.devnet/bridge.json`), vault
+In Settings, set the node, the reviewed Rholo network ID, shard ID and 32-byte genesis
+hash, bridge URI (`.devnet/bridge.json`), vault
 (`.devnet/evm.json`), rholo address (`.devnet/demo-keys.json` → `deployer.rev_address`)
 and Anvil RPC. The Overview reads the live bridge config, per-asset balances and vault
 status. On Bridge, connect MetaMask, let it add the Anvil network, and lock ETH or USDT
 (the ERC-20 path approves the vault first); the relayer mints and the wrapped balance
 appears in the portfolio. For withdraw, paste the devnet deployer secret into the
-in-memory signer field, enter a 0x destination, and burn; the relayer unlocks on Anvil.
+in-memory signer field, enter a 0x destination, and burn; the browser follows the relayer
+only after the carrying Rholo block proves finalized, nonerrored inclusion. The node
+must agree with the reviewed chain identity before signing. For a synthetic local
+fixture, obtain the network/shard from `/api/v1/status` and the unique genesis block
+from `/api/blocks/0/0`; do not trust a public endpoint's self-reported identity without
+independent verification. CLI deploys require `--network-id` and `--genesis-hash`
+(or `RBRIDGE_NETWORK_ID` and `RBRIDGE_GENESIS`); reads require neither.
 
 Live reads are tested against the devnet with `RBRIDGE_LIVE=1`; see `web/README.md`.
 

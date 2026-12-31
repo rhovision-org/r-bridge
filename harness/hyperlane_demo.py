@@ -29,7 +29,7 @@ CHECKPOINT = "a4411138366886244ae59b3f44587dc9f12edd373b6c0603f8909e3785e3d963"
 
 sys.path.insert(0, str(ROOT / "harness"))
 import render  # noqa: E402
-from demo import decode  # noqa: E402
+from demo import decode, devnet_signing_args  # noqa: E402
 
 CHECKS: list[bool] = []
 
@@ -61,6 +61,7 @@ def deploy(term: str, name: str) -> dict:
         str(path),
         "--timeout-secs",
         "120",
+        *devnet_signing_args(),
     )
 
 
