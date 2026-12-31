@@ -1,0 +1,181 @@
+name: current-runtime-qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/current-runtime-qualification.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  NODE_SOURCE: 54bcb4c041f63dd7fbd5042de56acbf610bf3f8d
+  NODE_RUN: '52948810041'
+  NODE_ARTIFACT: '18322534076'
+  NODE_ZIP: e1331be6bdf55d445f8edcd244b11ba973da40b071751b05a334c65a648c19e4
+  NODE_BINARY: 7c11b0bc8115936120c70489d4bfc0d4f319d0c776ed5e4616335a42016e848c
+  APP_SOURCE: 8cf10ce1cabd6705da8514d27d06efc118e691c9
+  SDK_SOURCE: 9ab393a2f2a6126855aed40026bec579814bb0c7
+
+jobs:
+  isolated-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the exact application client
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git diff --exit-code "$APP_SOURCE" -- crates Cargo.toml Cargo.lock
+          grep -F "rev=$SDK_SOURCE#$SDK_SOURCE" Cargo.lock
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+          cargo +1.95.0 build --locked -p rbridge-cli
+          test -x target/debug/rbridge
+      - name: Verify exact archived Rholo binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/rhovision-org/rholo/actions/artifacts/$NODE_ARTIFACT" > "$RUNNER_TEMP/rnode-metadata.json"
+          jq -e --arg sha "$NODE_SOURCE" --arg digest "sha256:$NODE_ZIP" --argjson id "$NODE_ARTIFACT" --argjson run "$NODE_RUN" '
+            .id == $id and .expired == false and .workflow_run.id == $run and
+            .workflow_run.head_sha == $sha and .digest == $digest
+          ' "$RUNNER_TEMP/rnode-metadata.json"
+          gh api "repos/rhovision-org/rholo/actions/artifacts/$NODE_ARTIFACT/zip" > "$RUNNER_TEMP/rnode.zip"
+          echo "$NODE_ZIP  $RUNNER_TEMP/rnode.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          with zipfile.ZipFile(root / "rnode.zip") as archive:
+              assert set(archive.namelist()) == {"rnode", "rnode.sha256"}
+              archive.extractall(root / "verified-rnode")
+          PY
+          cd "$RUNNER_TEMP/verified-rnode"
+          echo "$NODE_BINARY  rnode" | sha256sum -c -
+          grep -Fx "$NODE_BINARY  rnode" rnode.sha256
+          chmod +x rnode
+      - name: Exercise D-1 CLI and finalized inclusion in isolated namespace
+        run: |
+          set -euo pipefail
+          script="$RUNNER_TEMP/qualify-rbridge.sh"
+          cat > "$script" <<'SH'
+          set -euo pipefail
+          cd "$1"
+          rnode="$2"
+          app="$PWD/target/debug/rbridge"
+          node="http://127.0.0.1:40403"
+          node_source="$3"
+          node_digest="$4"
+          app_source="$5"
+          sdk_source="$6"
+          qualification_source="$7"
+          test -z "$(ip route show default)"
+          test "$(ip -brief link show | wc -l)" = 1
+          "$rnode" --version 2>&1 | grep -F "$node_source"
+          test ! -e .devnet
+          umask 077
+          mkdir -p .devnet/genesis
+          # Existing public throwaway validator/deployer from harness/demo.py.
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          tree = ast.parse(Path("harness/demo.py").read_text())
+          keys = [
+              ast.literal_eval(stmt.value) for stmt in tree.body
+              if isinstance(stmt, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == "FUNDED_KEY" for t in stmt.targets)
+          ]
+          assert len(keys) == 1 and len(keys[0]) == 64
+          Path(".devnet/genesis/validator.key").write_text(keys[0] + "\n")
+          PY
+          key="$(cat .devnet/genesis/validator.key)"
+          "$app" key-info --key "$key" > .devnet/genesis/key-info.json
+          jq -er '.public | select(test("^[0-9a-fA-F]{130}$")) + " 100"' .devnet/genesis/key-info.json > .devnet/genesis/bonds.txt
+          jq -er '.rev_address | select(type == "string" and length > 0) + ",1000000000000"' .devnet/genesis/key-info.json > .devnet/genesis/wallets.txt
+          "$rnode" run -s --dev-mode --autopropose --no-upnp --host 127.0.0.1 --api-host 127.0.0.1 \
+            --data-dir "$PWD/.devnet/node" --bonds-file "$PWD/.devnet/genesis/bonds.txt" \
+            --wallets-file "$PWD/.devnet/genesis/wallets.txt" \
+            --validator-private-key-path "$PWD/.devnet/genesis/validator.key" \
+            --deployer-private-key "$key" > .devnet/node.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            kill -0 "$pid"
+            if curl -fsS "$node/api/blocks/0/0" | jq -e 'any(.[]; .blockNumber == 0 and (.blockHash | length) == 64)' >/dev/null; then break; fi
+            sleep 2
+          done
+          genesis="$(curl -fsS "$node/api/blocks/0/0" | jq -er '[.[] | select(.blockNumber == 0 and (.blockHash | test("^[0-9a-fA-F]{64}$"))) | .blockHash] | unique | if length == 1 then .[0] else error("genesis not unique") end')"
+          status="$(curl -fsS "$node/api/v1/status")"
+          jq -e '.devMode == true and .shardId == "/root"' <<< "$status"
+          network="$(jq -er '.networkId | select(type == "string" and length > 0)' <<< "$status")"
+          printf 'Nil\n' > .devnet/harmless.rho
+          wrong="${genesis%??}00"
+          if [ "$wrong" = "$genesis" ]; then wrong="${genesis%??}ff"; fi
+          if "$app" deploy --node "$node" --key "$key" --term-file .devnet/harmless.rho \
+              --shard /root --network-id "$network" --genesis-hash "$wrong" \
+              --timeout-secs 90 > .devnet/refusal.json 2> .devnet/refusal.txt; then
+            echo "wrong reviewed identity was accepted" >&2
+            exit 1
+          fi
+          grep -E 'GenesisMismatch|genesis mismatch' .devnet/refusal.txt
+          test ! -s .devnet/refusal.json
+          "$app" deploy --node "$node" --key "$key" --term-file .devnet/harmless.rho \
+            --shard /root --network-id "$network" --genesis-hash "$genesis" \
+            --timeout-secs 90 | tee .devnet/receipt.json
+          jq -e '.status == "processedWithSuccess" and .finalized == true and .verified_inclusion == true and
+            (.deploy_id | test("^[0-9a-fA-F]+$")) and
+            (.block.block_hash | test("^[0-9a-fA-F]{64}$")) and .block.shard_id == "/root"' .devnet/receipt.json
+          deploy="$(jq -er .deploy_id .devnet/receipt.json)"
+          block="$(jq -er .block.block_hash .devnet/receipt.json)"
+          height="$(jq -er .block.block_number .devnet/receipt.json)"
+          curl -fsS "$node/api/v1/block/$block" > .devnet/carrying-block.json
+          jq -e --arg id "$deploy" --arg hash "$block" --argjson height "$height" '
+            .blockInfo.blockHash == $hash and .blockInfo.blockNumber == $height and
+            ((.blockInfo.rejectedDeploys // []) | all(. != $id)) and
+            any(.deploys[]; .sig == $id and .errored == false and ((.systemDeployError // "") == ""))
+          ' .devnet/carrying-block.json
+          curl -fsS "$node/api/is-finalized/$block" | jq -e '. == true'
+          jq -n --arg node_source "$node_source" --arg node_digest "$node_digest" \
+            --arg app_source "$app_source" --arg sdk_source "$sdk_source" \
+            --arg qualification_source "$qualification_source" --arg genesis "$genesis" \
+            --arg network "$network" --arg deploy "$deploy" --arg block "$block" \
+            --argjson height "$height" '{
+              node_source:$node_source,node_digest:$node_digest,app_source:$app_source,sdk_source:$sdk_source,
+              qualification_source:$qualification_source,network:$network,shard:"/root",genesis:$genesis,
+              deploy_id:$deploy,carrying_block:$block,block_number:$height,finalized:true,verified_inclusion:true,
+              wrong_identity:"refused",term:"Nil"
+            }' | tee .devnet/witness.json
+          SH
+          chmod 700 "$script"
+          sudo unshare --net -- bash -ceu '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME="$2" \
+              bash "$3" "$4" "$5" "$6" "$7" "$8" "$9" "${10}"
+          ' bash "$(id -un)" "$HOME" "$script" "$PWD" "$RUNNER_TEMP/verified-rnode/rnode" \
+            "$NODE_SOURCE" "$NODE_BINARY" "$APP_SOURCE" "$SDK_SOURCE" "$(git rev-parse HEAD)"
+      - name: Retain only synthetic qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rbridge-current-runtime-witness
+          path: |
+            .devnet/witness.json
+            .devnet/receipt.json
+            .devnet/refusal.txt
+            .devnet/node.log
+          if-no-files-found: ignore
+          include-hidden-files: true
