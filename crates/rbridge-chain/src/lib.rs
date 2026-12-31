@@ -264,9 +264,10 @@ mod tests {
                     }]
                 })
             } else if request.url.ends_with("/api/v1/deploy") {
-                self.posts.lock().unwrap().push(
-                    serde_json::from_str(request.body.as_deref().unwrap()).unwrap(),
-                );
+                self.posts
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(request.body.as_deref().unwrap()).unwrap());
                 return Ok(HttpResponse {
                     status: 200,
                     body: "Deployed".into(),
